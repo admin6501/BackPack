@@ -27,9 +27,9 @@ backups in `/root/BackPack/backups`, tunnel configs in `/etc/backpack`. See
 > Go, fetching modules **directly first** and via Iran-friendly mirrors
 > (RunFlare, goproxy.cn) only when direct access fails.
 >
-> Source builds require a patched Go toolchain: **1.26.10 or later in the 1.26
-> series**, or **1.27.3 or later**. Go 1.27.0–1.27.2 is also affected by a
-> known certificate-validation advisory and is rejected by the installer.
+> Source builds require a patched Go toolchain: **1.26.12 or later in the 1.26
+> series**, or **1.27.5 or later**. The installer rejects earlier patch versions
+> affected by Go security advisories.
 > The bundled Go download version and SHA-256 allowlist must agree with
 > `go.mod`; an unverified toolchain download is refused. See
 > [CONTRIBUTING](../CONTRIBUTING.md) for local build and test commands.

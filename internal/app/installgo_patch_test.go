@@ -42,8 +42,8 @@ func TestSourceInstallerRejectsUnpatchedToolchains(t *testing.T) {
 		accept  bool
 	}{
 		{"1.26.6", false}, {"1.26.9", false},
-		{"1.26.10", true}, {"1.26.11", true},
-		{"1.27.0", false}, {"1.27.1", false}, {"1.27.2", false}, {"1.27.3", true},
+		{"1.26.10", false}, {"1.26.11", false}, {"1.26.12", true},
+		{"1.27.0", false}, {"1.27.3", false}, {"1.27.4", false}, {"1.27.5", true},
 	} {
 		t.Run(tc.version, func(t *testing.T) {
 			fake := filepath.Join(t.TempDir(), "go")
