@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -34,6 +35,8 @@ import (
 // there anyway costs one round trip on a connection that is opened once, and
 // means every transport is authenticated the same way rather than some being
 // authenticated by a property of the transport underneath.
+// Direct WSS with a self-signed certificate additionally binds the proof to
+// the TLS session using exported keying material.
 
 const (
 	// nonceLen is what each end contributes to the transcript.
@@ -49,7 +52,8 @@ const (
 	// protocolVersion is sent first and must match. It exists so that a future
 	// change to this exchange fails with a clear message instead of a stalled
 	// connection.
-	protocolVersion byte = 1
+	protocolVersion    byte = 1
+	tlsProtocolVersion byte = 2
 )
 
 var (
@@ -58,26 +62,50 @@ var (
 )
 
 // proof is the value each end returns to show it holds the token.
-func proof(token, label string, nonceEdge, nonceOrigin []byte) []byte {
+func proof(token, label string, nonceEdge, nonceOrigin, binding []byte) []byte {
 	mac := hmac.New(sha256.New, []byte(token))
 	mac.Write([]byte("backpack-direct-v1|"))
 	mac.Write([]byte(label))
 	mac.Write([]byte{'|'})
 	mac.Write(nonceEdge)
 	mac.Write(nonceOrigin)
+	mac.Write(binding)
 	return mac.Sum(nil)
 }
 
+func directTLSBinding(conn net.Conn) ([]byte, error) {
+	tlsConn, ok := conn.(*tls.Conn)
+	if !ok {
+		return nil, errors.New("direct: the bound handshake requires a TLS connection")
+	}
+	state := tlsConn.ConnectionState()
+	binding, err := state.ExportKeyingMaterial("EXPORTER-backpack-direct-wss-v1", nil, sha256.Size)
+	if err != nil {
+		return nil, fmt.Errorf("direct: binding the handshake to TLS: %w", err)
+	}
+	return binding, nil
+}
+
 // edgeHandshake is the dialling side's half.
-func edgeHandshake(conn net.Conn, token string) error {
+func edgeHandshake(conn net.Conn, token string, bindTLS bool) error {
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	defer conn.SetDeadline(time.Time{})
 
+	version := protocolVersion
+	var binding []byte
+	if bindTLS {
+		var err error
+		binding, err = directTLSBinding(conn)
+		if err != nil {
+			return err
+		}
+		version = tlsProtocolVersion
+	}
 	nonceEdge := make([]byte, nonceLen)
 	if _, err := rand.Read(nonceEdge); err != nil {
 		return fmt.Errorf("direct: drawing a nonce: %w", err)
 	}
-	if _, err := conn.Write(append([]byte{protocolVersion}, nonceEdge...)); err != nil {
+	if _, err := conn.Write(append([]byte{version}, nonceEdge...)); err != nil {
 		return fmt.Errorf("direct: sending the handshake: %w", err)
 	}
 
@@ -89,10 +117,10 @@ func edgeHandshake(conn net.Conn, token string) error {
 
 	// Checked before anything of ours is sent, so a wrong address or an
 	// impostor never receives a proof it could use elsewhere.
-	if !hmac.Equal(given, proof(token, "origin", nonceEdge, nonceOrigin)) {
+	if !hmac.Equal(given, proof(token, "origin", nonceEdge, nonceOrigin, binding)) {
 		return errBadProof
 	}
-	if _, err := conn.Write(proof(token, "edge", nonceEdge, nonceOrigin)); err != nil {
+	if _, err := conn.Write(proof(token, "edge", nonceEdge, nonceOrigin, binding)); err != nil {
 		return fmt.Errorf("direct: sending the proof: %w", err)
 	}
 	return nil
@@ -107,7 +135,16 @@ func originHandshake(conn net.Conn, token string) error {
 	if _, err := io.ReadFull(conn, opening); err != nil {
 		return fmt.Errorf("direct: reading the handshake: %w", err)
 	}
-	if opening[0] != protocolVersion {
+	var binding []byte
+	switch opening[0] {
+	case protocolVersion:
+	case tlsProtocolVersion:
+		var err error
+		binding, err = directTLSBinding(conn)
+		if err != nil {
+			return err
+		}
+	default:
 		return errBadVersion
 	}
 	nonceEdge := opening[1:]
@@ -116,7 +153,7 @@ func originHandshake(conn net.Conn, token string) error {
 	if _, err := rand.Read(nonceOrigin); err != nil {
 		return fmt.Errorf("direct: drawing a nonce: %w", err)
 	}
-	reply := append(nonceOrigin, proof(token, "origin", nonceEdge, nonceOrigin)...)
+	reply := append(nonceOrigin, proof(token, "origin", nonceEdge, nonceOrigin, binding)...)
 	if _, err := conn.Write(reply); err != nil {
 		return fmt.Errorf("direct: sending the handshake reply: %w", err)
 	}
@@ -125,7 +162,7 @@ func originHandshake(conn net.Conn, token string) error {
 	if _, err := io.ReadFull(conn, given); err != nil {
 		return fmt.Errorf("direct: reading the proof: %w", err)
 	}
-	if !hmac.Equal(given, proof(token, "edge", nonceEdge, nonceOrigin)) {
+	if !hmac.Equal(given, proof(token, "edge", nonceEdge, nonceOrigin, binding)) {
 		return errBadProof
 	}
 	return nil

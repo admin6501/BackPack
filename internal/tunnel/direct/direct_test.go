@@ -214,11 +214,18 @@ func (tn *tunnel) roundTrip(t *testing.T, message string) string {
 	return string(buf[:n])
 }
 
-// allTransports is every transport a direct tunnel can run on. Each one is
-// only a different way of opening the connection; everything above it — the
-// token proof, the mux, the streams — is identical, and the tests below hold
-// all four to the same behaviour.
+// The tests below check the same forwarding behavior across every direct
+// transport.
 var allTransports = []string{TransportTCP, TransportStealth, TransportWS, TransportWSS}
+
+func TestBoundHandshakeRequiresTLS(t *testing.T) {
+	edge, origin := net.Pipe()
+	defer edge.Close()
+	defer origin.Close()
+	if err := edgeHandshake(edge, "test token", true); err == nil {
+		t.Fatal("a TLS-bound handshake was accepted on a plain connection")
+	}
+}
 
 // The whole point: a user reaching a port on the Iran side gets the service on
 // the kharej side, with the tunnel dialled the other way round.

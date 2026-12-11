@@ -92,6 +92,11 @@ asks for it, so what is forwarded is a change to the Iran config alone.
 | `acme_domain`, `acme_email` | none | Let's Encrypt instead of a generated certificate |
 | `mux_version`, `mux_framesize`, `mux_recievebuffer`, `mux_streambuffer` | auto | The same mux tuning the reverse transports take |
 
+Direct `wss` with no `server_name` binds the token proof to the TLS session.
+Update the kharej origin before updating the Iran edge so the origin understands
+the bound handshake. With `server_name` set, the edge verifies the TLS
+certificate for that name.
+
 ### Port mappings
 
 Identical to the reverse tunnel, so a config moves across unchanged:
