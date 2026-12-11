@@ -44,4 +44,4 @@ is not running.
 
 ---
 
-*Last verified against Backpack v1.8.29.*
+*Last verified against Backpack v1.8.30.*

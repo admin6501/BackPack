@@ -27,9 +27,9 @@ backups in `/root/BackPack/backups`, tunnel configs in `/etc/backpack`. See
 > Go, fetching modules **directly first** and via Iran-friendly mirrors
 > (RunFlare, goproxy.cn) only when direct access fails.
 >
-> Source builds require a patched Go toolchain: **1.26.10 or later in the 1.26
-> series**, or **1.27.3 or later**. Go 1.27.0–1.27.2 is also affected by a
-> known certificate-validation advisory and is rejected by the installer.
+> Source builds require a patched Go toolchain: **1.26.12 or later in the 1.26
+> series**, or **1.27.5 or later**. The installer rejects earlier patch versions
+> affected by Go security advisories.
 > The bundled Go download version and SHA-256 allowlist must agree with
 > `go.mod`; an unverified toolchain download is refused. See
 > [CONTRIBUTING](../CONTRIBUTING.md) for local build and test commands.
@@ -82,6 +82,10 @@ The same way: repeat the steps with the newer archive. `install` replaces the
 binary in place, and your tunnels in `/etc/backpack` are untouched. Restart them
 afterwards with `sudo backpack` → **Manage → Restart ALL**.
 
+The **Update** menu can also use a local release archive under `/root` or
+`/root/BackPack`. It reads the version from the archive's `VERSION` file when
+present. Older archives can still be selected and display an unknown version.
+
 ---
 
 ## Updating online
@@ -128,4 +132,4 @@ amd64 و `aarch64` یعنی arm64. بهترین راه این است که `insta
 
 ---
 
-*Last verified against Backpack v1.8.29.*
+*Last verified against Backpack v1.8.30.*

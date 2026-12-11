@@ -184,7 +184,7 @@ func dialSession(ctx context.Context, cfg *Config) (*tunnelSession, error) {
 		conn = wrapped
 	}
 
-	if err := edgeHandshake(conn, cfg.Token); err != nil {
+	if err := edgeHandshake(conn, cfg.Token, cfg.Transport == TransportWSS && cfg.ServerName == ""); err != nil {
 		conn.Close()
 		return nil, err
 	}

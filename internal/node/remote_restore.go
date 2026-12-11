@@ -36,8 +36,8 @@ const maxTransferBackup = 512 << 20
 
 // The installer itself is trusted code: never execute mutable branch contents
 // as root. This audited commit and digest are updated deliberately together.
-const restoreInstallerCommit = "dbda2fe1cf33b956cdf813fa6d240ce8e7ef005e"
-const restoreInstallerSHA256 = "c3e89d88fdf5f0f63e35625da6ca044b69f08910214f504c5439ecdff803abab"
+const restoreInstallerCommit = "22c81e30a4f5a146ab4687339458fa8629cb84f7"
+const restoreInstallerSHA256 = "7d5b6963a718f3545aa8ad094d48ecfdf792171e15c8209e260c4e76e8335365"
 
 func PrepareRemoteRestore(ctx context.Context, target SSHTarget, path string) (_ *RemoteRestore, err error) {
 	if net.ParseIP(target.Host) == nil || target.Port < 0 || target.Port > 65535 || target.User == "" {

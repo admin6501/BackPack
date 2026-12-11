@@ -7,20 +7,9 @@ import (
 	"syscall"
 )
 
-// ownedByRootOrMe reports whether a directory belongs to root or to this
-// process's user — the only two accounts whose directory an archive may be
-// taken from — and, when its group may write to it, whether that group is
-// root's or this user's.
+// ownedByRootOrMe reports whether an update file or directory belongs to
+// root or the current effective user.
 func ownedByRootOrMe(fi os.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return false
-	}
-	if st.Uid != 0 && int(st.Uid) != os.Geteuid() {
-		return false
-	}
-	if fi.Mode().Perm()&0o020 != 0 && st.Gid != 0 && int(st.Gid) != os.Getegid() {
-		return false
-	}
-	return true
+	return ok && (st.Uid == 0 || int(st.Uid) == os.Geteuid())
 }

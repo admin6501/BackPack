@@ -13,6 +13,18 @@ func withTempConfigDir(t *testing.T) {
 	t.Cleanup(func() { confHistRoot = old })
 }
 
+func TestConfigHistoryChecksTunnelNames(t *testing.T) {
+	withTempConfigDir(t)
+	for _, name := range []string{"parent/child", "invalid name"} {
+		if got := ConfigHistory(name); len(got) != 0 {
+			t.Errorf("history returned for invalid tunnel name %q", name)
+		}
+		if err := RestoreConfigFrom(name, time.Now()); err == nil || !strings.Contains(err.Error(), "not a valid tunnel name") {
+			t.Errorf("restore with name %q returned %v", name, err)
+		}
+	}
+}
+
 // applySpec already reverts a change that will not start. What it could not do
 // was answer "what was this before I started fiddling?" — and the dangerous
 // change is not the one that fails to start, it is the one that starts fine and

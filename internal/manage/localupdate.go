@@ -1,10 +1,14 @@
 package manage
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -38,14 +42,19 @@ var localUpdateDirsFn = func() []string {
 	return []string{"/root", app.InstallDir}
 }
 
-// A local release is executed as root to read its version. Only private,
-// root-owned or current-user-owned directories may supply one.
+// Only root-owned or current-user-owned directories that other users cannot
+// write may supply an offline release.
 func trustedUpdateDir(dir string) bool {
 	fi, err := os.Stat(dir)
-	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o002 != 0 {
+	if err != nil || !fi.IsDir() || fi.Mode().Perm()&0o022 != 0 {
 		return false
 	}
 	return ownedByRootOrMe(fi)
+}
+
+func trustedUpdateFile(path string) (os.FileInfo, bool) {
+	fi, err := os.Lstat(path)
+	return fi, err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o022 == 0 && ownedByRootOrMe(fi)
 }
 
 // LocalAssetName is the file this machine can install: the archive for its own
@@ -62,9 +71,7 @@ type LocalUpdate struct {
 	Size int64
 	When time.Time
 
-	// Version is what the binary inside reports, or "" when it could not be
-	// asked — an archive from before the version flag existed, or one that is
-	// not a Backpack release at all.
+	// Version is the release archive's declared version, if present.
 	Version string
 
 	// Checksums is the SHA256SUMS file sitting beside it, when there is one.
@@ -83,12 +90,13 @@ func FindLocalUpdate() (LocalUpdate, bool) {
 			continue
 		}
 		path := filepath.Join(dir, name)
-		fi, err := os.Stat(path)
-		if err != nil || fi.IsDir() || fi.Size() == 0 {
+		fi, ok := trustedUpdateFile(path)
+		if !ok || fi.Size() == 0 {
 			continue
 		}
 		u := LocalUpdate{Path: path, Size: fi.Size(), When: fi.ModTime()}
-		if sums := filepath.Join(dir, "SHA256SUMS"); fileExists(sums) {
+		sums := filepath.Join(dir, "SHA256SUMS")
+		if _, err := os.Lstat(sums); !os.IsNotExist(err) {
 			u.Checksums = sums
 		}
 		u.Version = versionInArchive(path)
@@ -102,36 +110,33 @@ func FindLocalUpdate() (LocalUpdate, bool) {
 // be told where it was expected, not that it is missing.
 func LocalUpdateSearchedIn() []string { return localUpdateDirs() }
 
-// versionInArchive asks the binary inside the archive what it is.
-//
-// It is extracted to a temporary file and run with -v, which is the only honest
-// way to know: nothing in the archive declares a version, and the alternative is
-// to install it and find out. A binary that cannot be asked — one from before
-// the flag, or a file that is not a release at all — returns "", and the caller
-// says so rather than inventing a number.
-func versionInArchive(archive string) string {
-	tmp, err := os.CreateTemp("", "backpack-check-*")
-	if err != nil {
-		return ""
-	}
-	path := tmp.Name()
-	tmp.Close()
-	defer os.Remove(path)
+var localReleaseVersion = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)*)?$`)
 
-	if err := extractBinaryTo(archive, path); err != nil {
-		return ""
-	}
-	if err := os.Chmod(path, 0755); err != nil {
-		return ""
-	}
-	// Bounded: this is an unknown binary, and one that hangs must not hang the
-	// menu that asked.
-	out, err := runBounded(path, 5*time.Second, "-v")
+// Read the first archive entry for display. Older releases contain only the
+// executable and can still be selected for an offline update.
+func versionInArchive(archive string) string {
+	f, err := os.Open(archive)
 	if err != nil {
 		return ""
 	}
-	v := versionLine(out)
-	if v == "" || len(v) > 32 {
+	defer f.Close()
+	// Bound both compressed input and expanded tar metadata for this preview.
+	gz, err := gzip.NewReader(io.LimitReader(f, 64<<10))
+	if err != nil {
+		return ""
+	}
+	defer gz.Close()
+	tr := tar.NewReader(io.LimitReader(gz, 64<<10))
+	hdr, err := tr.Next()
+	if err != nil || hdr.Name != "VERSION" || hdr.Typeflag != tar.TypeReg || hdr.Size > 64 {
+		return ""
+	}
+	data, err := io.ReadAll(tr)
+	if err != nil {
+		return ""
+	}
+	v := strings.TrimSpace(string(data))
+	if !localReleaseVersion.MatchString(v) {
 		return ""
 	}
 	return v
@@ -171,8 +176,8 @@ func ApplyLocalUpdate(u LocalUpdate, logf func(string)) error {
 	if logf == nil {
 		logf = func(string) {}
 	}
-	if !fileExists(u.Path) {
-		return fmt.Errorf("%s is not there any more", u.Path)
+	if fi, ok := trustedUpdateFile(u.Path); !trustedUpdateDir(filepath.Dir(u.Path)) || !ok || fi.Size() == 0 {
+		return fmt.Errorf("%s must be a non-empty, trusted regular file", u.Path)
 	}
 
 	// Verified when there is something to verify against. Unlike the online
@@ -180,6 +185,9 @@ func ApplyLocalUpdate(u LocalUpdate, logf func(string)) error {
 	// themselves and knows where it came from, which is the same standing the
 	// checksum list would have had. Said out loud either way.
 	if u.Checksums != "" {
+		if _, ok := trustedUpdateFile(u.Checksums); !ok {
+			return fmt.Errorf("%s must be a trusted regular file", u.Checksums)
+		}
 		sums, err := os.ReadFile(u.Checksums)
 		if err != nil {
 			return fmt.Errorf("could not read %s: %w", u.Checksums, err)

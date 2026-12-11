@@ -42,14 +42,14 @@ release-linux:
 	@for v in $(ARMS); do 	  echo "  building linux/armv$$v"; 	  CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=$$v 	    go build -trimpath -ldflags "$(LDFLAGS) -X github.com/backpack/backpack/internal/app.GOARM=$$v" 	    -o dist/backpack-linux-armv$$v . || exit 1; 	done
 
 # GitHub release assets: backpack_linux_<arch>.tar.gz, each containing a single
-# `backpack` binary. These are what install.sh and the in-app updater download.
+# `backpack` binary and a VERSION file for offline previews.
 release: version
 	@pub="$$(go run ./tools/signsums --public-key)" && $(MAKE) release-linux RELEASE_PUBLIC_KEY="$$pub"
 	mkdir -p release
 	@for a in $(ARCHES) $(addprefix armv,$(ARMS)); do \
 	  cp dist/backpack-linux-$$a dist/backpack && \
 	  tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
-	    -czf release/backpack_linux_$$a.tar.gz -C dist backpack && \
+	    -czf release/backpack_linux_$$a.tar.gz VERSION -C "$(CURDIR)/dist" backpack && \
 	  rm dist/backpack || exit 1; \
 	done
 	@# A checksum file published beside the assets is what lets the installer and

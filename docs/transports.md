@@ -253,4 +253,4 @@ IPv4 یا پیشوند IPv6 از نوع `/64` پذیرفته می‌شود. با
 
 ---
 
-*Last verified against Backpack v1.8.29.*
+*Last verified against Backpack v1.8.30.*

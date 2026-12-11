@@ -32,16 +32,14 @@ import (
 // reason — see their use of NetConn.
 //
 // So the shape is: HTTP upgrade for camouflage, then the byte stream, then the
-// token proof, then smux. What travels is identical to the tcp transport; only
-// the way the connection opens differs.
+// token proof, then smux. The same mux carries streams over both TCP and
+// WebSocket.
 //
 // # What TLS is and is not doing here
 //
-// On wss the stream is inside TLS, which is what makes it look like ordinary
-// HTTPS and what a CDN requires. It is not the tunnel's trust anchor: that is
-// the token, proved inside, over every transport alike. A self-signed
-// certificate is therefore perfectly serviceable, and is what an origin gets
-// if no certificate is configured.
+// With a configured server name, WSS verifies the server certificate.
+// Otherwise the token proof authenticates the TLS session itself, allowing
+// the origin to use its generated self-signed certificate.
 
 // wsPath is where the upgrade is served. It looks like an ordinary endpoint,
 // which is the point.
@@ -75,10 +73,8 @@ func dialWebSocket(ctx context.Context, cfg *Config) (net.Conn, error) {
 	if cfg.Transport == TransportWSS {
 		dialer.TLSClientConfig = &tls.Config{
 			ServerName: cfg.serverName(),
-			// The tunnel authenticates on the token, inside, so a self-signed
-			// certificate at the origin is expected and normal. Verification
-			// is turned on only when the operator has said which name to
-			// expect, which is the case where it can actually mean something.
+			// The token proof is bound to this TLS session when no
+			// certificate name is configured. See dialSession.
 			InsecureSkipVerify: cfg.ServerName == "",
 			MinVersion:         tls.VersionTLS12,
 		}
