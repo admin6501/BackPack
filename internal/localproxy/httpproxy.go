@@ -23,8 +23,10 @@ import (
 // Proxy-Authorization.
 func serveHTTP(ctx context.Context, addr string, auth socks.AuthFunc) error {
 	srv := &http.Server{
-		Addr:    addr,
-		Handler: &httpProxy{auth: auth},
+		Addr:              addr,
+		Handler:           &httpProxy{auth: auth},
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
 	}
 	go func() { <-ctx.Done(); srv.Close() }()
 	err := srv.ListenAndServe()

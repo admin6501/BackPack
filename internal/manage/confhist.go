@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/backpack/backpack/internal/app"
+	"github.com/backpack/backpack/internal/manage/core"
 	"github.com/backpack/backpack/internal/tui"
 )
 
@@ -69,6 +70,9 @@ func confHistPath(name string) string {
 // A missing or unreadable file is an empty history, not an error: this is a
 // convenience, and no part of running a tunnel may depend on it.
 func ConfigHistory(name string) []ConfigChange {
+	if !ValidName(name) {
+		return nil
+	}
 	b, err := os.ReadFile(confHistPath(name))
 	if err != nil {
 		return nil
@@ -88,7 +92,7 @@ func ConfigHistory(name string) []ConfigChange {
 // successful edit into a reported one — it only means there is one less thing to
 // go back to.
 func recordConfigChange(name string, prev []byte, note string) {
-	if len(prev) == 0 {
+	if len(prev) == 0 || !ValidName(name) {
 		return
 	}
 	dir := filepath.Join(confHistRoot, confHistDir)
@@ -129,6 +133,9 @@ func ConfigChangeTimes(name string) []int64 {
 // will not start is reverted exactly like any other change that will not start —
 // the undo cannot itself strand the tunnel.
 func RestoreConfigFrom(name string, at time.Time) error {
+	if err := core.CheckName(name); err != nil {
+		return err
+	}
 	for _, c := range ConfigHistory(name) {
 		if !c.At.Equal(at) {
 			continue

@@ -1,23 +1,14 @@
 package webui
 
 import (
-	"github.com/backpack/backpack/internal/control"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/backpack/backpack/internal/control"
 )
 
-// A request that changes something has to have come from this panel.
-//
-// What stopped a cross-site request was a chain of three: a SameSite=Lax
-// session cookie, a POST requirement on every mutating handler, and a base path
-// nobody can guess. Each link holds, and the shape of it is what is worth
-// noticing — the last link is a secret in the address bar, which makes the base
-// path a load-bearing control rather than the obscurity it is described as.
-//
-// Sec-Fetch-Site is the one check that is about the question being asked, and a
-// browser will not lie about it.
 func TestACrossSiteWriteIsRefused(t *testing.T) {
 	reached := false
 	h := withPanelSecurity(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
@@ -42,7 +33,7 @@ func TestACrossSiteWriteIsRefused(t *testing.T) {
 // The panel's own requests are unaffected, and so is anything that is not a
 // browser — a script, a peer panel holding the remote access token, curl.
 func TestThePanelsOwnWritesAndNonBrowserCallersGetThrough(t *testing.T) {
-	for _, site := range []string{"same-origin", "same-site", "none", ""} {
+	for _, site := range []string{"same-origin", "none", ""} {
 		reached := false
 		h := withPanelSecurity(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 			reached = true
@@ -55,6 +46,33 @@ func TestThePanelsOwnWritesAndNonBrowserCallersGetThrough(t *testing.T) {
 		if !reached {
 			t.Errorf("a POST with Sec-Fetch-Site %q was refused", site)
 		}
+	}
+}
+
+func TestPanelWriteRequiresTheSameOrigin(t *testing.T) {
+	h := withPanelSecurity(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	for _, tc := range []struct {
+		name   string
+		site   string
+		origin string
+		want   int
+	}{
+		{"same-site browser", "same-site", "https://other.example.test", http.StatusForbidden},
+		{"older browser with a different origin", "", "https://other.example.test", http.StatusForbidden},
+		{"older browser with the panel origin", "", "https://panel.example.test", http.StatusNoContent},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodPost, "https://panel.example.test/api/tunnel/create", nil)
+			r.Header.Set("Sec-Fetch-Site", tc.site)
+			r.Header.Set("Origin", tc.origin)
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, r)
+			if w.Code != tc.want {
+				t.Errorf("status = %d, want %d", w.Code, tc.want)
+			}
+		})
 	}
 }
 

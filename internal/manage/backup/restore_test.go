@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -102,6 +103,20 @@ func TestBadArchivesLeaveTheLiveConfigurationAlone(t *testing.T) {
 			},
 			wantErr: "over the",
 		},
+		{
+			name: "oversized settings sidecar",
+			archive: func(t *testing.T) []byte {
+				return archiveOf(t, entry{name: backupMetaName, size: maxRestoreMetaBytes + 1})
+			},
+			wantErr: "settings sidecar",
+		},
+		{
+			name: "duplicate settings sidecar",
+			archive: func(t *testing.T) []byte {
+				return archiveOf(t, entry{name: backupMetaName, body: "{}"}, entry{name: backupMetaName, body: "{}"})
+			},
+			wantErr: "more than once",
+		},
 	}
 
 	for _, tt := range tests {
@@ -125,6 +140,38 @@ func TestBadArchivesLeaveTheLiveConfigurationAlone(t *testing.T) {
 	}
 }
 
+func TestRestoreBoundsTarPadding(t *testing.T) {
+	raw, err := gzip.NewReader(bytes.NewReader(archiveOf(t, entry{name: "tunnel.toml", body: "test config"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	tarData, err := io.ReadAll(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []int{512, maxRestoreTailBytes + 1} {
+		var archive bytes.Buffer
+		gz := gzip.NewWriter(&archive)
+		if _, err := gz.Write(tarData); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gz.Write(make([]byte, size)); err != nil {
+			t.Fatal(err)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		_, err := stageRestore(&archive, t.TempDir(), t.TempDir())
+		if size <= maxRestoreTailBytes && err != nil {
+			t.Fatalf("ordinary tar padding was refused: %v", err)
+		}
+		if size > maxRestoreTailBytes && (err == nil || !strings.Contains(err.Error(), "decompression limit")) {
+			t.Fatalf("oversized tar padding returned %v, want the decompression limit error", err)
+		}
+	}
+}
+
 // A good archive replaces what it names, keeps what it does not, and leaves
 // this host's install_path alone.
 func TestRestoreStagesAMergeOfTheArchiveAndWhatIsThere(t *testing.T) {
@@ -133,7 +180,7 @@ func TestRestoreStagesAMergeOfTheArchiveAndWhatIsThere(t *testing.T) {
 
 	archive := archiveOf(t,
 		entry{name: "existing.toml", body: "from the archive"},
-		entry{name: "brand-new.toml", body: "new tunnel"},
+		entry{name: "brand-new.toml", body: "new tunnel", mode: 0o644},
 		entry{name: "install_path", body: "/somewhere/on/the/old/host"},
 		entry{name: "certs", typ: tar.TypeDir},
 		entry{name: "certs/server.key", body: "key material", mode: 0600},
@@ -146,12 +193,19 @@ func TestRestoreStagesAMergeOfTheArchiveAndWhatIsThere(t *testing.T) {
 
 	assertStaged(t, stage, "existing.toml", "from the archive")
 	assertStaged(t, stage, "brand-new.toml", "new tunnel")
+	info, err := os.Stat(filepath.Join(stage, "brand-new.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != app.TunnelConfigMode {
+		t.Errorf("the restored tunnel's permissions are %o, want %o", got, app.TunnelConfigMode)
+	}
 	// Absent from the archive, so it survives only because of the seed.
 	assertStaged(t, stage, "newer-feature.json", "added by a later version")
 	// Machine-specific: the local value wins over the archived one.
 	assertStaged(t, stage, "install_path", "/root/BackPack")
 
-	info, err := os.Stat(filepath.Join(stage, "certs/server.key"))
+	info, err = os.Stat(filepath.Join(stage, "certs/server.key"))
 	if err != nil {
 		t.Fatalf("the archived key is missing: %v", err)
 	}

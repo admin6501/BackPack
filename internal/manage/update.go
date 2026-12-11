@@ -440,15 +440,11 @@ func extractBinary(archive string) error {
 	return os.Rename(tmp, app.BinPath)
 }
 
-// extractBinaryTo pulls the `backpack` binary out of a release archive and
-// writes it to dest.
-//
-// Split out from extractBinary so the same reader serves the install and the
-// look: an archive the operator downloaded by hand is extracted to a temporary
-// file and asked what version it is, before anything on this machine is
-// touched. One implementation means the file that is inspected and the file
-// that is installed cannot be found by different rules.
+// extractBinaryTo finds the executable in a bounded release archive.
 func extractBinaryTo(archive, dest string) error {
+	const maxBinaryBytes = 256 << 20
+	const maxReleaseStreamBytes = maxBinaryBytes + (1 << 20)
+
 	f, err := os.Open(archive)
 	if err != nil {
 		return err
@@ -460,9 +456,13 @@ func extractBinaryTo(archive, dest string) error {
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	stream := &io.LimitedReader{R: gz, N: maxReleaseStreamBytes + 1}
+	tr := tar.NewReader(stream)
 	for {
 		hdr, err := tr.Next()
+		if stream.N == 0 {
+			return fmt.Errorf("release archive exceeds the decompression limit")
+		}
 		if err == io.EOF {
 			break
 		}
@@ -472,13 +472,20 @@ func extractBinaryTo(archive, dest string) error {
 		if hdr.Typeflag != tar.TypeReg || filepath.Base(hdr.Name) != "backpack" {
 			continue
 		}
+		if hdr.Size <= 0 || hdr.Size > maxBinaryBytes {
+			return fmt.Errorf("release binary size %d is outside the permitted range", hdr.Size)
+		}
 		out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0755)
 		if err != nil {
 			return err
 		}
-		if _, err := io.Copy(out, tr); err != nil {
+		if _, err := io.Copy(out, io.LimitReader(tr, maxBinaryBytes)); err != nil {
 			out.Close()
 			return err
+		}
+		if stream.N == 0 {
+			out.Close()
+			return fmt.Errorf("release archive exceeds the decompression limit")
 		}
 		return out.Close()
 	}

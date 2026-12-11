@@ -5,13 +5,13 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
-	"github.com/backpack/backpack/internal/manage/core"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/backpack/backpack/internal/app"
+	"github.com/backpack/backpack/internal/manage/core"
 )
 
 // Restoring is all-or-nothing.
@@ -40,6 +40,10 @@ const (
 	maxRestoreEntries   = 10_000
 	maxRestoreFileBytes = 64 << 20
 	maxRestoreBytes     = 256 << 20
+	// Allow room for tar headers and padding in addition to entry data.
+	maxRestoreStreamBytes = maxRestoreBytes + (32 << 20)
+	maxRestoreTailBytes   = 1 << 20
+	maxRestoreMetaBytes   = 64 << 10
 )
 
 // restoreContents is what an archive turned out to hold, gathered while it is
@@ -81,39 +85,21 @@ func stageRestore(r io.Reader, configDir, stage string) (restoreContents, error)
 	}
 	defer gz.Close()
 
-	tr := tar.NewReader(gz)
+	stream := &io.LimitedReader{R: gz, N: maxRestoreStreamBytes + 1}
+	tr := tar.NewReader(stream)
 	seen := make(map[string]bool)
 	var total int64
 
 	for {
 		hdr, err := tr.Next()
+		if stream.N == 0 {
+			return contents, fmt.Errorf("archive exceeds the %d-byte stream limit", maxRestoreStreamBytes)
+		}
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
 			return contents, fmt.Errorf("reading archive: %w", err)
-		}
-
-		// Sidecar: parse for out-of-tree settings, never write it to disk.
-		if hdr.Name == backupMetaName {
-			var m backupMeta
-			if data, err := io.ReadAll(io.LimitReader(tr, maxRestoreFileBytes)); err == nil {
-				if err := json.Unmarshal(data, &m); err != nil {
-					// The restore carries on — the tunnels are the part that
-					// matters and they are in the tree, not in here — but it
-					// must not carry on quietly. A damaged sidecar means a
-					// setting the operator had configured is silently missing
-					// from the machine they have just restored, and the only
-					// symptom is that it stopped happening.
-					contents.Warnings = append(contents.Warnings, fmt.Sprintf(
-						"the backup's settings sidecar is damaged (%v), so out-of-tree "+
-							"settings such as the automatic refresh interval were not "+
-							"restored — check them", err))
-				} else {
-					contents.AutoRefreshHours = m.AutoRefreshHours
-				}
-			}
-			continue
 		}
 
 		name, err := safeRestoreName(hdr.Name)
@@ -129,6 +115,42 @@ func stageRestore(r io.Reader, configDir, stage string) (restoreContents, error)
 		seen[name] = true
 		if len(seen) > maxRestoreEntries {
 			return contents, fmt.Errorf("archive holds more than %d entries", maxRestoreEntries)
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if hdr.Size != 0 {
+				return contents, fmt.Errorf("archive directory %q has a nonzero size", hdr.Name)
+			}
+		case tar.TypeReg:
+		default:
+			return contents, fmt.Errorf("refusing %q: a backup holds only files and directories", hdr.Name)
+		}
+		if hdr.Size > maxRestoreFileBytes {
+			return contents, fmt.Errorf("%s is %d bytes, over the %d-byte limit for one file", name, hdr.Size, int64(maxRestoreFileBytes))
+		}
+		total += hdr.Size
+		if total > maxRestoreBytes {
+			return contents, fmt.Errorf("archive expands to more than %d bytes", int64(maxRestoreBytes))
+		}
+
+		if name == backupMetaName {
+			if hdr.Typeflag != tar.TypeReg || hdr.Size > maxRestoreMetaBytes {
+				return contents, fmt.Errorf("the backup's settings sidecar must be a regular file of at most %d bytes", maxRestoreMetaBytes)
+			}
+			data, err := io.ReadAll(tr)
+			if err != nil {
+				return contents, fmt.Errorf("reading the backup's settings sidecar: %w", err)
+			}
+			var m backupMeta
+			if err := json.Unmarshal(data, &m); err != nil {
+				contents.Warnings = append(contents.Warnings, fmt.Sprintf(
+					"the backup's settings sidecar is damaged (%v), so out-of-tree "+
+						"settings such as the automatic refresh interval were not "+
+						"restored — check them", err))
+			} else {
+				contents.AutoRefreshHours = m.AutoRefreshHours
+			}
+			continue
 		}
 
 		// install_path records where install.sh cloned the repo on THIS host.
@@ -147,26 +169,12 @@ func stageRestore(r io.Reader, configDir, stage string) (restoreContents, error)
 			}
 
 		case tar.TypeReg:
-			if hdr.Size > maxRestoreFileBytes {
-				return contents, fmt.Errorf("%s is %d bytes, over the %d-byte limit for one file", name, hdr.Size, int64(maxRestoreFileBytes))
-			}
-			total += hdr.Size
-			if total > maxRestoreBytes {
-				return contents, fmt.Errorf("archive expands to more than %d bytes", int64(maxRestoreBytes))
-			}
 			if err := writeStagedFile(target, tr, hdr); err != nil {
 				return contents, err
 			}
 			contents.Files++
 			noteRestoredFile(&contents, name)
 
-		default:
-			// Symlinks and hard links are the classic way an archive reaches
-			// outside the directory it is being unpacked into: the link is
-			// written first, a later entry writes "through" it, and the write
-			// lands wherever the link points. Backups of this system contain
-			// neither, so there is nothing to weigh here.
-			return contents, fmt.Errorf("refusing %q: a backup holds only files and directories", hdr.Name)
 		}
 	}
 
@@ -176,10 +184,15 @@ func stageRestore(r io.Reader, configDir, stage string) (restoreContents, error)
 	// parsed and an archive that is intact. Doing it here, before anything is
 	// committed, is the whole point: a truncated upload used to be discovered
 	// only after it had been written over the live configuration.
-	if _, err := io.Copy(io.Discard, gz); err != nil {
+	n, err := io.Copy(io.Discard, io.LimitReader(stream, maxRestoreTailBytes+1))
+	if err != nil {
 		return contents, fmt.Errorf("the archive is corrupt or truncated: %w", err)
 	}
+	if stream.N == 0 || n > maxRestoreTailBytes {
+		return contents, fmt.Errorf("archive exceeds the decompression limit")
+	}
 
+	delete(seen, backupMetaName)
 	contents.ArchiveFiles = seen
 	return contents, nil
 }
@@ -222,8 +235,8 @@ func writeStagedFile(target string, r io.Reader, hdr *tar.Header) error {
 // it on the next update" is a window measured in weeks, and there is no reason
 // to open it: nothing but root reads these, so the mode they are restored with
 // is not information the archive has to carry.
-func restoredMode(target string, archived os.FileMode) os.FileMode {
-	if isTunnelConfigPath(target) {
+func restoredMode(name string, archived os.FileMode) os.FileMode {
+	if filepath.Ext(name) == ".toml" {
 		return app.TunnelConfigMode
 	}
 	if archived == 0 {
@@ -232,21 +245,6 @@ func restoredMode(target string, archived os.FileMode) os.FileMode {
 		return 0600
 	}
 	return archived
-}
-
-// isTunnelConfigPath reports whether a restore target is a tunnel's TOML.
-//
-// Matched on the name rather than on where it lands, because a restore writes
-// into a staging tree first: the path here is not the path the file will have,
-// and the question being asked is what kind of file it is.
-func isTunnelConfigPath(target string) bool {
-	if filepath.Ext(target) != ".toml" {
-		return false
-	}
-	// The config directory's own name is the last thing shared between the
-	// staging path and the live one.
-	return strings.Contains(filepath.ToSlash(target), "/"+filepath.Base(app.ConfigDir)+"/") ||
-		filepath.Base(filepath.Dir(target)) == filepath.Base(app.ConfigDir)
 }
 
 // noteRestoredFile records which of the files the caller asks about were in

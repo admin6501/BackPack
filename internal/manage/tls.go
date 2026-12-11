@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/backpack/backpack/internal/app"
+	"github.com/backpack/backpack/internal/manage/core"
 )
 
 // certDir is where auto-generated self-signed certificates live.
@@ -26,6 +27,9 @@ const certDir = app.ConfigDir + "/certs"
 // (InsecureSkipVerify) — encryption works regardless of the name on the cert.
 // It returns the on-disk cert and key paths.
 func EnsureSelfSignedCert(name, host string) (certPath, keyPath string, err error) {
+	if err := core.CheckName(name); err != nil {
+		return "", "", err
+	}
 	certPath = certDir + "/" + name + ".crt"
 	keyPath = certDir + "/" + name + ".key"
 	if fileExists(certPath) && fileExists(keyPath) {

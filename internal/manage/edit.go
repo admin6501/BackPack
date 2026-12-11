@@ -11,6 +11,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/backpack/backpack/config"
 	"github.com/backpack/backpack/internal/app"
+	"github.com/backpack/backpack/internal/manage/core"
 	"github.com/backpack/backpack/internal/utils/network"
 )
 
@@ -640,6 +641,9 @@ func applySpec(s TunnelSpec) error {
 // any key the current spec cannot hold, which is the trap directSpec's own
 // comment warns about. What was kept is what goes back.
 func applyRawConfig(name string, cfg []byte, note string) error {
+	if err := core.CheckName(name); err != nil {
+		return err
+	}
 	path := app.ConfigPath(name)
 	service := app.ServiceName(name)
 

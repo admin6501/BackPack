@@ -20,6 +20,27 @@ func TestHashForPicksTheRightAsset(t *testing.T) {
 	}
 }
 
+func TestReleaseExtractionRequiresANonemptyBinary(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "asset.tar.gz")
+	dest := filepath.Join(dir, "backpack")
+	writeLocalArchive(t, archive, "backpack", "")
+	if err := extractBinaryTo(archive, dest); err == nil {
+		t.Fatal("an empty executable was accepted")
+	}
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatalf("rejected archive created an executable: %v", err)
+	}
+
+	writeLocalArchive(t, archive, "backpack", "fixture binary contents")
+	if err := extractBinaryTo(archive, dest); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(dest); err != nil || string(data) != "fixture binary contents" {
+		t.Fatalf("extracted contents = %q, err = %v", data, err)
+	}
+}
+
 func TestHashForUnknownAsset(t *testing.T) {
 	// An asset with no published checksum must yield an empty string, not the
 	// hash of some other file — installing the wrong binary would be worse
