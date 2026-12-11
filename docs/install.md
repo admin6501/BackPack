@@ -82,6 +82,10 @@ The same way: repeat the steps with the newer archive. `install` replaces the
 binary in place, and your tunnels in `/etc/backpack` are untouched. Restart them
 afterwards with `sudo backpack` → **Manage → Restart ALL**.
 
+The **Update** menu can also use a local release archive under `/root` or
+`/root/BackPack`. It reads the version from the archive's `VERSION` file when
+present. Older archives can still be selected and display an unknown version.
+
 ---
 
 ## Updating online
@@ -128,4 +132,4 @@ amd64 و `aarch64` یعنی arm64. بهترین راه این است که `insta
 
 ---
 
-*Last verified against Backpack v1.8.29.*
+*Last verified against Backpack v1.8.30.*

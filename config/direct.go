@@ -55,10 +55,9 @@ type DirectConfig struct {
 
 	// ServerName is the name the Iran side presents in SNI and the Host
 	// header on ws and wss — the domain in front of a CDN. Empty uses the host
-	// of Addr and, on wss, skips certificate verification: the tunnel
-	// authenticates on the token rather than the certificate, so a
-	// self-signed origin is the expected case. Setting it turns verification
-	// on.
+	// of Addr. On wss, an empty value uses a token proof bound to the TLS
+	// session, which supports the origin's generated self-signed certificate.
+	// Setting it verifies the TLS certificate for the configured name.
 	ServerName string `toml:"server_name"`
 
 	// TLSCertFile and TLSKeyFile are the kharej side's certificate for wss.

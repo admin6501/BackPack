@@ -112,7 +112,7 @@ them both ends have to agree on. This says what exists.
 | `preset` | `string` | Preset is the name of the tuning profile the keys below came from. It is a label: the engine reads the individual values, not this. It exists so a management screen can say "Turbo" rather than reciting four numbers. |
 | `retry_interval` | `int` | RetryInterval is how long to wait before redialling a dropped session, in seconds. Zero takes the default. |
 | `role` | `string` | Role is "iran" or "kharej". Empty means there is no direct tunnel in this configuration, which is how every pre-existing config reads. |
-| `server_name` | `string` | ServerName is the name the Iran side presents in SNI and the Host header on ws and wss — the domain in front of a CDN. Empty uses the host of Addr and, on wss, skips certificate verification: the tunnel authenticates on the token rather than the certificate, so a self-signed origin is the expected case. Setting it turns verification on. |
+| `server_name` | `string` | ServerName is the name the Iran side presents in SNI and the Host header on ws and wss — the domain in front of a CDN. Empty uses the host of Addr. On wss, an empty value uses a token proof bound to the TLS session, which supports the origin's generated self-signed certificate. Setting it verifies the TLS certificate for the configured name. |
 | `sessions` | `int` | Sessions is how many mux sessions the Iran side keeps open, with new connections spread across them. One is enough for most traffic; more helps where a single connection is being shaped. |
 | `tls_cert` | `string` | TLSCertFile and TLSKeyFile are the kharej side's certificate for wss. Both empty generates a self-signed one, which is what a direct connection to an IP address wants. |
 | `tls_key` | `string` | TLSKeyFile is the private key for tls_cert. |
@@ -241,4 +241,4 @@ them both ends have to agree on. This says what exists.
 
 ---
 
-*Generated from `config/` on 2026-10-23. Last verified against Backpack v1.8.29.*
+*Generated from `config/` on 2026-12-11. Last verified against Backpack v1.8.30.*
